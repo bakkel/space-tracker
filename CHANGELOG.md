@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-18
+- `deploy.sh` now uses the `adsb` SSH alias; the previous `flight` alias no longer exists.
+
 ## 2026-11-21
 - Added a theme switcher to the header of every page, with built-in **Dark** (the existing look, still the default) and **Light** themes. The choice is remembered per browser, and the map tiles switch along (Esri Dark/Light Gray Canvas).
 - Self-hosters can offer a third, custom theme with `THEME_CSS_URL` (plus optional `THEME_JS_URL`, `THEME_NAME`, `THEME_BASE`), and pick the default theme for new visitors with `DEFAULT_THEME`. Without these variables, the HTML is served exactly as the files on disk.
