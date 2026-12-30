@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-30
+- Fixed the Docker image: `server.py` fetches all external data with `curl`, which `python:3.12-slim` does not include, so every API endpoint returned "No data available". The image now installs `curl` and `ca-certificates`, and `curl` is listed under Requirements in the README.
+- Updated the Artemis timeline to NASA's revised plan: Artemis III (2027) is now a crewed rendezvous and docking test in low Earth orbit, and Artemis IV (early 2028) is the first crewed landing. Removed the Lunar Gateway reference and added the exact Artemis II dates.
+- Replaced the source for people in space: `open-notify.org` still listed the crew from 2024. `/api/astros` now uses Launch Library 2 (The Space Devs) and keeps the same response format. It combines who is in space now with their most recent expedition, so crew members who stay longer or return earlier are handled correctly.
+- Fixed another case of NASA API errors being cached as real data: `{"code": 500, "msg": ...}` responses and HTTP error statuses are now rejected as well, and errors already stored in `nasa_cache/` are ignored.
+
 ## 2026-12-18
 - `deploy.sh` now uses the `adsb` SSH alias; the previous `flight` alias no longer exists.
 

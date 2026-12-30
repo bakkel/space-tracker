@@ -147,6 +147,16 @@ def _nasa_cache_file(key):
     safe = key.replace('/', '_').replace(' ', '_')
     return os.path.join(CACHE_DIR, safe + ".json")
 
+def _api_error(parsed):
+    """Return the error in an API response body, or None if it looks like real data."""
+    if not isinstance(parsed, dict):
+        return None
+    if "error" in parsed:                        # api.nasa.gov, e.g. rate limit
+        return parsed["error"]
+    if "code" in parsed and "msg" in parsed:     # {"code": 500, "msg": "...", "service_version": "v1"}
+        return f"{parsed['code']} {parsed['msg']}"
+    return None
+
 def _nasa_fetch(key, url, ttl=3600, max_time=10):
     import json as _json
     now = time.time()
@@ -162,28 +172,33 @@ def _nasa_fetch(key, url, ttl=3600, max_time=10):
         try:
             with open(cf, 'rb') as f:
                 saved = _json.loads(f.read())
-            disk_data = saved['d'].encode()
-            _nasa_cache[key] = (disk_data, saved['ts'])
-            if now - saved['ts'] < ttl:
-                return disk_data
+            # Older versions could store an API error as if it were data — skip those
+            if not _api_error(_json.loads(saved['d'])):
+                disk_data = saved['d'].encode()
+                _nasa_cache[key] = (disk_data, saved['ts'])
+                if now - saved['ts'] < ttl:
+                    return disk_data
         except Exception:
             pass
     # 3. Fetch API
     try:
         result = subprocess.run(
-            ["curl", "-s", "-L", "--max-time", str(max_time), url],
+            ["curl", "-s", "-L", "--fail", "--max-time", str(max_time), url],
             capture_output=True, timeout=max_time + 4
         )
+        if result.returncode != 0:
+            print(f"[nasa] {key}: curl exit {result.returncode}")
         if result.returncode == 0 and result.stdout:
             try:
                 parsed = _json.loads(result.stdout)
             except ValueError:
                 print(f"[nasa] {key}: invalid JSON response")
             else:
-                # A NASA API error (e.g. rate limit) is still valid JSON — don't
+                # An API error (e.g. rate limit) is still valid JSON — don't
                 # cache it, or it keeps getting served for the full TTL.
-                if isinstance(parsed, dict) and "error" in parsed:
-                    print(f"[nasa] {key}: NASA API error — {parsed['error']}")
+                error = _api_error(parsed)
+                if error:
+                    print(f"[nasa] {key}: API error — {error}")
                 else:
                     _nasa_cache[key] = (result.stdout, now)
                     try:
@@ -376,25 +391,50 @@ def tiangong_loop():
         time.sleep(5)
 
 
+LL2_URL        = "https://ll.thespacedevs.com/2.3.0"
+STATION_NAMES  = {"International Space Station": "ISS", "Tiangong space station": "Tiangong"}
+STATION_ORDER  = ["ISS", "Tiangong"]
+
+
+def _build_crew(in_space, expeditions):
+    """Combine who is in space now with the station of their most recent expedition.
+
+    The active expeditions alone are not enough: a crew member can stay on board
+    after their expedition ends, or return earlier than the rest of the crew.
+    """
+    aboard = {a["id"]: a["name"] for a in in_space["results"]
+              if (a.get("type") or {}).get("name") != "Non-Human"}   # e.g. Starman, Laika
+    people = []
+    for exp in expeditions["results"]:   # newest first
+        station = exp["spacestation"]["name"]
+        for member in exp["crew"]:
+            name = aboard.pop(member["astronaut"]["id"], None)
+            if name:
+                people.append({"craft": STATION_NAMES.get(station, station), "name": name})
+    people += [{"craft": "Other spacecraft", "name": name} for name in aboard.values()]
+    people.sort(key=lambda p: STATION_ORDER.index(p["craft"])
+                if p["craft"] in STATION_ORDER else len(STATION_ORDER))
+    return {"people": people, "number": len(people), "message": "success"}
+
+
 def astros_loop():
     global _astros_cache
     while True:
         try:
-            result = subprocess.run(
-                ["curl", "-s", "--max-time", "10", "http://api.open-notify.org/astros.json"],
-                capture_output=True, timeout=14
-            )
-            if result.returncode == 0 and result.stdout:
-                try:
-                    json.loads(result.stdout)  # valideer JSON
-                    with _astros_lock:
-                        _astros_cache = result.stdout
-                    print("[astros] updated")
-                except ValueError:
-                    print("[astros] invalid JSON response")
+            # Launch Library 2 allows 15 requests/hour without a key. With the 1-hour
+            # disk cache this takes 2 per hour, or at most 8 while requests are failing.
+            in_space    = _nasa_fetch("crew_in_space",
+                f"{LL2_URL}/astronauts/?in_space=true&mode=list&limit=100", 3600)
+            expeditions = _nasa_fetch("crew_expeditions",
+                f"{LL2_URL}/expeditions/?mode=detailed&ordering=-start&limit=10", 3600)
+            if in_space and expeditions:
+                crew = _build_crew(json.loads(in_space), json.loads(expeditions))
+                with _astros_lock:
+                    _astros_cache = json.dumps(crew).encode()
+                print(f"[astros] updated ({crew['number']} people)")
         except Exception as ex:
             print(f"[astros] loop error: {ex}")
-        time.sleep(900)  # 15 minuten
+        time.sleep(900)  # 15 minutes
 
 
 # ── HTTP HANDLER ──────────────────────────────────────────────────────────────

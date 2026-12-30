@@ -25,10 +25,13 @@ server.py   :8082  ← serves the portal
 
 TLE data (orbital elements) is fetched and cached for 6 hours from multiple sources (ivanstanojevic.me, CelesTrak).
 
+Crew data comes from [Launch Library 2](https://thespacedevs.com/llapi) (The Space Devs), cached for 1 hour. No API key is needed; the free tier allows 15 requests per hour.
+
 ## Requirements
 
 - Python 3.7+
 - `sgp4` package: `pip3 install sgp4`
+- `curl` — used by `server.py` to fetch all external data (already included in the Docker image)
 - Optional: a [NASA API key](https://api.nasa.gov/) (`NASA_API_KEY` env var) — without a key the shared `DEMO_KEY` is used, with a lower rate limit
 
 ## Installation
